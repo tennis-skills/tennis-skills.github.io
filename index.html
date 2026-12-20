@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tennis Skill Forecasting</title>
+<!-- 3D view of the pooled stroke clusters (data.js from make_data.py; clips/ = strike explorer clips).
+     No external libraries: the 3D scatter is drawn on a 2D canvas, so the page works offline.
+     Shown: cluster colors only (no player or stroke-type labels, no counts); the intro animation colors the strokes
+     by player (seven colors, unlabeled) and cross-fades to the three clusters. Contacts with no ball sent back are
+     not part of the clustering and take the cluster of the nearest centroid (data.js field "a"); they are drawn like
+     every other stroke. -->
+<style>
+  :root {
+    --bg0: #000000; --bg1: #000000; --panel: rgba(24, 24, 27, 0.85); --line: rgba(255, 255, 255, 0.12);
+    --gut: clamp(24px, 8vw, 170px); --text: #e6ecff; --muted: #8ea0c9; --accent: #7dd3fc;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #000000; position: relative;
+    color: var(--text); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  /* whole-page background: a blurred wall of stroke thumbnails, fixed behind every section */
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+                 background: linear-gradient(180deg, rgba(0,0,0,0.25), rgba(0,0,0,0.45)), url("page_bg.jpg") center / cover no-repeat, #000; }
+  header { padding: 72px var(--gut) 40px; text-align: center; position: relative; }
+  h1 { margin: 0 auto; max-width: 1150px; font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+       font-size: clamp(32px, 4.4vw, 60px); font-weight: 500; line-height: 1.16; letter-spacing: 0; color: #f2f3f7; }
+  h1 .hl { color: #a9b8f5; }                                                 /* one accent: same colour as the abstract's initial */
+  header nav.jump { justify-content: center; margin-top: 22px; }
+  .teaser { max-width: 1100px; margin: 64px auto 0; border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
+            background: #000; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55); }
+  .teaser video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; }
+  .abstract { max-width: 880px; margin: 30px auto 0; text-align: left; background: rgba(14, 15, 19, 0.72); border: 1px solid var(--line);
+              border-radius: 16px; padding: 22px 28px 24px; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  .abstract p::first-letter { float: left; font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+              font-size: 3.4em; line-height: 0.86; font-weight: 400; color: #a9b8f5; margin: 0.06em 0.09em 0 0; }   /* light serif initial */
+  .abstract h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 1.2px; }
+  .abstract p { margin: 0; font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+                font-size: 17px; line-height: 1.72; color: #dfe3ee; text-align: justify; hyphens: auto; }   /* same serif as the title */
+  h2.sec { font-size: 20px; font-weight: 650; margin: 0; padding: 6px var(--gut) 4px; }
+  h2.sec span { color: var(--accent); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 18px; padding: 8px var(--gut) 28px;
+         height: calc(100vh / var(--z, 1) - 60px); min-height: 560px; }
+  .stage { position: relative; border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
+           background: rgba(6, 7, 10, 0.62); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  canvas#view { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  canvas#view.drag { cursor: grabbing; }
+  .toolbar { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px;
+             align-items: center; pointer-events: none; }
+  .toolbar > * { pointer-events: auto; }
+  .btn { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; color: var(--muted);
+         font: inherit; font-size: 13px; cursor: pointer; backdrop-filter: blur(6px); }
+  .btn:hover { color: var(--text); }
+  .btn.on { color: var(--text); border-color: rgba(125, 211, 252, 0.5); }
+  .spacer { flex: 1; }
+  .legend { position: absolute; left: 12px; bottom: 12px; background: var(--panel); border: 1px solid var(--line);
+            border-radius: 12px; padding: 10px 12px; backdrop-filter: blur(6px); min-width: 170px; transition: opacity .6s; }
+  .legend.hide { opacity: 0; pointer-events: none; }
+  .legend .row { display: flex; align-items: center; gap: 8px; padding: 2px 6px; margin: 0 -6px; border-radius: 6px;
+                 cursor: pointer; user-select: none; }
+  .legend .row:hover { background: rgba(255,255,255,0.05); }
+  .legend .row.off { opacity: 0.35; }
+  .legend canvas { width: 16px; height: 16px; flex: none; }
+  .caption { position: absolute; left: 50%; top: 62px; transform: translateX(-50%); max-width: min(640px, 80%);
+             text-align: center; font-size: 18px; padding: 9px 18px; border-radius: 12px;
+             background: rgba(12, 12, 14, 0.8); border: 1px solid var(--line); opacity: 0; transition: opacity .5s;
+             pointer-events: none; }
+  .caption.show { opacity: 1; }
+  .ccard { position: absolute; left: 0; top: 0; pointer-events: none; opacity: 0; transition: opacity .6s;
+           background: rgba(18, 18, 20, 0.88); border: 1px solid var(--line); border-left: 3px solid var(--c);
+           border-radius: 8px; padding: 3px 9px 4px 8px; white-space: nowrap; }
+  .ccard.show { opacity: 1; }
+  .ccard small { display: block; color: var(--muted); font-size: 9.5px; letter-spacing: 0.7px; text-transform: uppercase; }
+  .ccard b { display: block; font-size: 13px; font-weight: 600; color: var(--c); }
+  .tip { position: absolute; pointer-events: none; background: rgba(12, 12, 14, 0.94); border: 1px solid var(--line);
+         border-radius: 8px; padding: 6px 9px; font-size: 12px; white-space: nowrap; display: none; }
+  .hint { position: absolute; right: 14px; bottom: 12px; color: var(--muted); font-size: 12px; }
+  aside { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow: auto; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 14px; }
+  .video { position: relative; border-radius: 10px; overflow: hidden; background: #02060f; aspect-ratio: 2 / 1; }
+  .video video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .video .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted);
+                  text-align: center; padding: 20px; }
+  .title { display: flex; align-items: center; gap: 10px; margin: 12px 2px 4px; font-size: 16px; font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .feats { margin-top: 10px; display: grid; gap: 7px; }
+  .feat { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; font-size: 12.5px; }
+  .feat .lab { color: var(--muted); }
+  .feat .val { font-variant-numeric: tabular-nums; }
+  .feat .bar { grid-column: 1 / -1; height: 4px; background: rgba(255,255,255,0.07); border-radius: 2px; position: relative; }
+  .feat .bar i { position: absolute; top: -2px; width: 8px; height: 8px; border-radius: 50%; transform: translateX(-50%);
+                 background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  h3 { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; }
+  .nn { display: grid; gap: 6px; }
+  .nn button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: rgba(255,255,255,0.03);
+               border: 1px solid var(--line); border-radius: 10px; color: var(--text); font: inherit; padding: 7px 10px; cursor: pointer; }
+  .nn button:hover { border-color: rgba(125, 211, 252, 0.5); }
+  /* sections below the 3D view */
+  nav.jump { display: flex; gap: 18px; margin-top: 6px; font-size: 14px; }
+  nav.jump a { color: var(--muted); text-decoration: none; border-bottom: 1px solid transparent; }
+  nav.jump a:hover { color: var(--text); border-bottom-color: var(--accent); }
+  section.more { padding: 8px var(--gut) 36px; }
+  section.more h2 { font-size: 20px; font-weight: 650; margin: 10px 0 4px; }
+  section.more h2 span { color: var(--accent); }
+  section.more .lead { color: var(--muted); margin: 0 0 14px; max-width: 900px; }
+  .keys { display: flex; flex-wrap: wrap; gap: 14px; margin: 0 0 14px; font-size: 13px; color: var(--muted); }
+  .keys span { display: inline-flex; align-items: center; gap: 7px; }
+  .keys i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+  .keys i.bar { width: 22px; height: 5px; border-radius: 2px; }
+  .vgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .vcard { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px; }
+  .vcard video { width: 100%; display: block; border-radius: 10px; background: #000; aspect-ratio: 1280 / 726; object-fit: contain; }   /* ball + prediction videos: one size */
+  canvas.btl { display: block; width: 100%; margin-top: 10px; cursor: pointer; }
+  .pgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 12px; }
+  /* cap the page body so wide monitors show the same layout as a laptop (content centred, text and grids share one width) */
+
+  .ovfig { background: #fff; border-radius: 16px; padding: 18px 20px; margin: 4px 0 14px; border: 1px solid var(--line); }
+  .ovfig img { display: block; width: 100%; height: auto; }
+  .pnote { text-align: justify; hyphens: auto; color: var(--muted); max-width: none; margin: 0 0 14px; font-size: 14.5px; line-height: 1.6; }
+  .pgrid .vcard { padding: 6px; border-radius: 12px; }
+  .pgrid .vcard video { border-radius: 8px; }
+  .prow { color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: 0.8px; margin: 16px 2px 8px; }
+  .player { max-width: 1100px; }
+  #pv { width: 100%; aspect-ratio: 1032 / 648; object-fit: contain; }   /* every prediction clip is 1032 x 648 */
+  .player .stagev { position: relative; }
+  .player .ctrl { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 10px; }
+  .tabs { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 3px; margin: 0 0 12px; }
+  .tabs button { background: none; border: 0; color: var(--muted); font: inherit; font-size: 14px; padding: 6px 16px; border-radius: 7px; cursor: pointer; }
+  .tabs button.on { background: rgba(125, 211, 252, 0.16); color: var(--text); }
+  .tabs button:hover { color: var(--text); }
+  @media (max-width: 980px) { .vgrid { grid-template-columns: 1fr; } .pgrid { grid-template-columns: 1fr 1fr; } section.more { padding: 8px 16px 28px; } }
+  @media (max-width: 980px) {
+    main { grid-template-columns: 1fr; height: auto; padding: 8px 16px 24px; }
+    .stage { height: 70vh; min-height: 420px; }
+    header { padding: 32px 16px 16px; }
+    h2.sec { padding: 6px 16px 4px; }
+  }
+</style>
+<script>
+/* wide screens: scale the whole page uniformly so it keeps the laptop proportions (BASE = laptop width in CSS px) */
+(function () { const BASE = 1512, de = document.documentElement;
+  const fit = () => { const z = Math.max(1, window.innerWidth / BASE); de.style.zoom = z; de.style.setProperty("--z", z); };
+  fit(); window.addEventListener("resize", fit); })();
+</script>
+</head>
+<body>
+<header>
+  <h1>Understanding and Forecasting Physical Skills from Tennis Videos</h1>
+  <div class="teaser"><video src="teaser.mp4" controls muted autoplay loop playsinline preload="auto"></video></div>
+  <div class="abstract">
+    <h3>Abstract</h3>
+    <p>Understanding physical skills requires connecting how people move to how their movements affect the world. We study this
+    relationship in tennis, where a player&rsquo;s preparation informs both their follow-through and the ball&rsquo;s outgoing
+    flight. Existing methods largely address ball tracking and human motion prediction separately. We develop a paradigm for
+    reconstructing and forecasting these interactions from video without task-specific manual annotations. Our approach
+    reconstructs 3D player and ball motion from two calibrated cameras, using the physics of ball flight to automatically
+    supervise ball detection. We then learn from recurring stroke patterns and the relationship between preparation and
+    follow-through to jointly forecast how the player and ball move after contact. Given one second of reconstructed motion up
+    to contact, our model predicts the next 0.5&nbsp;seconds of body motion and the ball&rsquo;s outgoing trajectory. We train on
+    CalTennis and evaluate on unseen players, courts, and cameras in EgoHumans. Our ball detector achieves 86% recall on
+    visible-ball frames, outperforming TrackNetV3 (78%). On standard doubles courts (23.77&nbsp;&times;&nbsp;10.97&nbsp;m), our
+    model achieves a global joint position error (JPE) of 0.32&nbsp;m, a body-motion average displacement error (ADE) of
+    0.19&nbsp;m, and a mean 3D ball-trajectory error of 1.55&nbsp;m relative to the reconstructed trajectory over the
+    0.5&nbsp;s, during which a professional groundstroke could cover roughly 15&nbsp;m.</p>
+  </div>
+  <nav class="jump"><a href="#overview">Overview</a><a href="#balldet">Ball detection</a><a href="#clusters">Stroke clusters</a><a href="#predict">Strike prediction</a></nav>
+</header>
+<section class="more" id="overview">
+  <h2><span>Overview</span></h2>
+  <div class="ovfig"><img src="overview.jpg" alt="Overview of the pipeline: input from two calibrated cameras, 3D player and ball with the physics-supervised ball detector, and the strike prediction model"></div>
+  <p class="pnote">We triangulate the player&rsquo;s joints and fit 3D ballistic arcs to ball candidates across two calibrated
+  cameras. We first identify contact frames from the reconstructed player and ball motion. We then cluster strokes. Finally,
+  we train a shared encoder with forward and reverse objectives to predict the next 0.5&nbsp;s of body motion and the
+  ball&rsquo;s launch state.</p>
+</section>
+<section class="more" id="balldet">
+  <h2>Ball <span>detection</span></h2>
+  <div class="keys"><span><i style="background:#00ff00"></i>Ours</span><span><i style="background:#ff2020"></i>YOLO11x</span><span><i style="background:#0080ff"></i>SAM&nbsp;3</span></div>
+  <div class="vgrid">
+    <div class="vcard"><video class="pauto" src="balldet/clip1.mp4" controls muted loop autoplay playsinline preload="metadata"></video><canvas class="btl" data-k="clip1"></canvas></div>
+    <div class="vcard"><video class="pauto" src="balldet/clip2.mp4" controls muted loop autoplay playsinline preload="metadata"></video><canvas class="btl" data-k="clip2"></canvas></div>
+  </div>
+  <div class="keys" style="margin-top:22px"><span><i style="background:#00ff00"></i>Ours</span><span><i style="background:#ff00ff"></i>TrackNetV3</span><span><i style="background:#ffa500"></i>WASB</span></div>
+  <div class="vgrid">
+    <div class="vcard"><video class="pauto" src="balldet/clip3.mp4" controls muted loop autoplay playsinline preload="metadata"></video><canvas class="btl" data-k="clip3"></canvas></div>
+    <div class="vcard"><video class="pauto" src="balldet/clip5_07.mp4" controls muted loop autoplay playsinline preload="metadata"></video><canvas class="btl" data-k="clip5_07"></canvas></div>
+  </div>
+</section>
+<h2 class="sec" id="clusters">Stroke <span>clusters</span></h2>
+<main>
+  <div class="stage" id="stage">
+    <canvas id="view"></canvas>
+    <div class="toolbar">
+      <button class="btn on" id="tRotate">Auto-rotate</button>
+      <span class="spacer"></span>
+      <button class="btn" id="tTour">▶ Replay intro</button>
+    </div>
+    <div class="legend" id="legend"></div>
+    <div class="caption" id="caption"></div>
+    <div class="tip" id="tip"></div>
+    <div class="hint">drag · scroll · click a point</div>
+  </div>
+  <aside>
+    <div class="card">
+      <div class="video">
+        <video id="video" muted autoplay loop playsinline controls preload="auto"></video>
+        <div class="empty" id="videoEmpty">Click any point to play its stroke</div>
+      </div>
+      <div class="title" id="selTitle" hidden></div>
+      <div class="feats" id="selFeats"></div>
+    </div>
+    <div class="card" id="nnCard" hidden>
+      <h3>Closest strokes by other players</h3>
+      <div class="nn" id="nnList"></div>
+    </div>
+  </aside>
+</main>
+<section class="more" id="predict">
+  <h2>Strike <span>prediction</span></h2>
+  <p class="pnote">A transformer encodes the one second before contact. A pose head predicts the next 0.5&nbsp;s of body
+  motion as PCA coefficients, and a launch head predicts the ball&rsquo;s launch state. In training, each stroke is mixed with a
+  partner from its own cluster, and a reverse objective recovers the past from the future.</p>
+  <p class="pnote">
+  Our model is trained on CalTennis. While the paper reports test results only on EgoHumans, we present results on both CalTennis and EgoHumans.
+  Blue is our forecast from pre-contact motion; grey is the reconstructed ground truth.
+  </p>
+  <div class="keys"><span><i style="background:#5b6478"></i>ground truth</span><span><i style="background:#2f6db5"></i>prediction</span></div>
+  <div class="prow">CalTennis</div>
+  <div class="pgrid" data-sets="F,G,H,I"></div>
+  <div class="prow">EgoHumans</div>
+  <div class="pgrid" data-sets="cam08,cam19"></div>
+</section>
+<script src="pred07.js"></script>
+<script src="balltl.js"></script>
+<script src="data.js"></script>
+<script>
+"use strict";
+const DATA = window.STROKES, PTS = DATA.points;
+const CL_COLOR = { 1: "#9b87f5", 2: "#2f80ed", 3: "#2ee6a6" };   // flat purple / blue / mint
+const CL_SHAPE = { 1: "circle", 2: "triangle", 3: "square" };     // one shape per cluster
+const UNKNOWN_GREY = "#a3a8b4";                                    // no stroke label: grey, shape of its nearest cluster
+const colorOf = p => p.c ? CL_COLOR[p.c] : UNKNOWN_GREY;
+const PL_COLOR = ["#8f84c9", "#5f86c4", "#5aa898", "#c4a273", "#b87b8c", "#7f9bb3", "#9aab6e", "#c08a6e"];   // intro only, unlabeled
+const PL_INDEX = Object.fromEntries(DATA.players.map((q, k) => [q, k]));
+const CARD_NAME = { forehand: "Forehand dominant", backhand: "Backhand dominant", serve: "Serve dominant" };   // cluster cards
+const cl = p => p.c || p.a;                                   // Ward cluster, or the nearest one (no ball returned)
+const clusterName = p => `Cluster ${cl(p)}`;
+
+// ---------- geometry: center and scale the PCA coordinates ----------
+const mean = [0, 1, 2].map(a => PTS.reduce((s, p) => s + p.x[a], 0) / PTS.length);
+const radii = PTS.map(p => Math.hypot(...p.x.map((v, a) => v - mean[a]))).sort((a, b) => a - b);
+const SCALE = 1 / radii[Math.floor(radii.length * 0.97)];
+PTS.forEach((p, i) => {
+  p.i = i;
+  p.w = [0, 1, 2].map(a => (p.x[a] - mean[a]) * SCALE);        // target (world)
+  p.cur = p.w.slice();                                           // animated position
+  p.alpha = 1;
+});
+const FEAT_SHORT = {                                          // short page labels (data.js keeps the long ones)
+  ball_rel_x_at_contact: "Ball offset from hips at contact",
+  shoulder_net_angle_prep: "Shoulder angle to net, preparation",
+  wrist_dist_during_swing: "Distance between wrists before contact",
+  hip_travel_direction_prep: "Sideways hip speed, preparation",
+  ball_velocity_incoming_y: "Incoming ball speed toward player",
+};
+DATA.features.forEach(f => { f.label = FEAT_SHORT[f.id] || f.label; });
+const featStats = DATA.features.map((_, j) => {
+  const v = PTS.map(p => p.f[j]).filter(x => x !== null).sort((a, b) => a - b);
+  return { lo: v[Math.floor(v.length * 0.02)], hi: v[Math.floor(v.length * 0.98)] };
+});
+
+// ---------- sprites (pre-rendered flat markers) ----------
+const DPR = Math.min(2, window.devicePixelRatio || 1);
+const spriteCache = new Map();
+function sprite(color, shape) {
+  const key = color + shape;
+  if (spriteCache.has(key)) return spriteCache.get(key);
+  const S = 64, c = document.createElement("canvas"); c.width = c.height = S;
+  const g = c.getContext("2d"), r = 13, m = S / 2;
+  g.fillStyle = color; g.beginPath();
+  if (shape === "triangle") { g.moveTo(m, m - r * 1.05); g.lineTo(m + r * 1.0, m + r * 0.75); g.lineTo(m - r * 1.0, m + r * 0.75); g.closePath(); }
+  else if (shape === "square") g.rect(m - r * 0.8, m - r * 0.8, r * 1.6, r * 1.6);
+  else g.arc(m, m, r * 0.9, 0, 2 * Math.PI);
+  g.fill();
+  spriteCache.set(key, c);
+  return c;
+}
+
+// ---------- state ----------
+// mix: 0 = intro colors (one per player), 1 = cluster colors; cross-faded during the intro
+const state = { mix: 1, rotate: true, focus: null, sel: null, hover: null,
+                yaw: -0.6, pitch: 0.32, zoom: 1, tour: false };
+const introColor = p => PL_COLOR[PL_INDEX[p.o || p.p] % PL_COLOR.length];   // by player (o), not recording
+function visible(p) { return true; }               // every stroke is shown
+
+// ---------- canvas, camera, projection ----------
+const cv = document.getElementById("view"), ctx = cv.getContext("2d");
+let W = 0, H = 0;
+function resize() {
+  const r = cv.getBoundingClientRect(); W = r.width; H = r.height;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+new ResizeObserver(resize).observe(cv);
+const CAM = 3.4;
+function project(v) {
+  const [x, y, z] = v, cy = Math.cos(state.yaw), sy = Math.sin(state.yaw), cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+  const x1 = cy * x + sy * z, z1 = -sy * x + cy * z;
+  const y2 = cp * y - sp * z1, z2 = sp * y + cp * z1;
+  const d = CAM - z2, s = CAM / d, R = Math.min(W, H) * 0.34 * state.zoom;
+  return { sx: W / 2 + x1 * s * R, sy: H / 2 - y2 * s * R, d, s };
+}
+
+// stars: fixed directions on a far sphere, turning with the camera
+const STARS = Array.from({ length: 260 }, () => {
+  const u = Math.random() * 2 - 1, t = Math.random() * 2 * Math.PI, r = Math.sqrt(1 - u * u);
+  return { v: [r * Math.cos(t) * 12, u * 12, r * Math.sin(t) * 12], a: 0.15 + Math.random() * 0.5, s: Math.random() < 0.1 ? 1.4 : 0.8 };
+});
+
+function drawAxes() {
+  const o = project([0, 0, 0]);
+  ["PC1", "PC2", "PC3"].forEach((name, a) => {
+    const e = [0, 0, 0]; e[a] = 1.25; const q = project(e);
+    const e2 = [0, 0, 0]; e2[a] = -1.25; const q2 = project(e2);
+    const grad = ctx.createLinearGradient(q2.sx, q2.sy, q.sx, q.sy);
+    grad.addColorStop(0, "rgba(185,185,195,0)"); grad.addColorStop(0.5, "rgba(185,185,195,0.28)"); grad.addColorStop(1, "rgba(185,185,195,0.55)");
+    ctx.strokeStyle = grad; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(q2.sx, q2.sy); ctx.lineTo(q.sx, q.sy); ctx.stroke();
+    ctx.fillStyle = "rgba(200,200,210,0.75)"; ctx.font = "12px system-ui, sans-serif";
+    ctx.fillText(name, q.sx + 6, q.sy - 4);
+  });
+  ctx.strokeStyle = "rgba(185,185,195,0.10)"; ctx.lineWidth = 1;          // floor rings for depth
+  for (const rr of [0.6, 1.2]) {
+    ctx.beginPath();
+    for (let k = 0; k <= 72; k++) {
+      const t = k / 72 * 2 * Math.PI, q = project([rr * Math.cos(t), -1.15, rr * Math.sin(t)]);
+      k ? ctx.lineTo(q.sx, q.sy) : ctx.moveTo(q.sx, q.sy);
+    }
+    ctx.stroke();
+  }
+  ctx.fillStyle = "rgba(255,255,255,0.6)"; ctx.beginPath(); ctx.arc(o.sx, o.sy, 1.5, 0, 2 * Math.PI); ctx.fill();
+}
+
+let lastT = performance.now(), pulse = 0, dragging = false, moved = false, last = null;
+let projected = [];
+function frame(t) {
+  const dt = Math.min(0.05, (t - lastT) / 1000); lastT = t; pulse += dt;
+  if (state.rotate && !dragging) state.yaw += dt * 0.12;
+  stepAnimations(t);
+  ctx.clearRect(0, 0, W, H);
+  for (const st of STARS) {
+    const q = project(st.v); if (q.d <= 0.5) continue;
+    ctx.fillStyle = `rgba(225,225,230,${st.a})`; ctx.fillRect(q.sx, q.sy, st.s, st.s);
+  }
+  drawAxes();
+  projected = [];
+  for (const p of PTS) {
+    if (!visible(p) && p.alpha < 0.01) continue;
+    const q = project(p.cur); q.p = p; projected.push(q);
+  }
+  projected.sort((a, b) => b.d - a.d);
+  if (state.sel !== null) {                                       // links to the nearest strokes of other players
+    const a = project(PTS[state.sel].cur);
+    PTS[state.sel].nn.forEach(j => {
+      if (!visible(PTS[j])) return;
+      const b = project(PTS[j].cur);
+      ctx.setLineDash([4, 5]); ctx.strokeStyle = "rgba(230,236,255,0.55)"; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(a.sx, a.sy); ctx.lineTo(b.sx, b.sy); ctx.stroke(); ctx.setLineDash([]);
+    });
+  }
+  for (const q of projected) {
+    const p = q.p, sz = 9.5 * q.s * Math.sqrt(state.zoom);
+    let a = p.alpha * (visible(p) ? 1 : 0);
+    if (state.focus !== null && cl(p) !== state.focus) a *= 0.12;
+    if (a < 0.01) continue;
+    a *= Math.max(0.45, Math.min(1, 1.25 - (q.d - CAM) * 0.18));  // depth fog
+    const x = q.sx - sz, y = q.sy - sz;
+    if (state.mix < 1) { ctx.globalAlpha = a * (1 - state.mix); ctx.drawImage(sprite(introColor(p), "circle"), x, y, 2 * sz, 2 * sz); }
+    if (state.mix > 0) { ctx.globalAlpha = a * state.mix; ctx.drawImage(sprite(colorOf(p), CL_SHAPE[cl(p)]), x, y, 2 * sz, 2 * sz); }
+  }
+  ctx.globalAlpha = 1;
+  placeCards();
+  const ring = (i, color, grow) => {
+    const q = project(PTS[i].cur), r = 7 * q.s + grow;
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(q.sx, q.sy, r, 0, 2 * Math.PI); ctx.stroke();
+  };
+  if (state.sel !== null) {
+    ring(state.sel, "rgba(255,255,255,0.95)", 2 + 3 * Math.abs(Math.sin(pulse * 3)));
+    PTS[state.sel].nn.forEach(j => visible(PTS[j]) && ring(j, "rgba(255,255,255,0.5)", 0));
+  }
+  if (state.hover !== null && state.hover !== state.sel) ring(state.hover, "rgba(255,255,255,0.6)", 1);
+  requestAnimationFrame(frame);
+}
+
+// ---------- animations ----------
+let anims = [];
+const ease = x => 1 - Math.pow(1 - x, 3);
+const easeInOut = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+function animate(dur, fn, done) { anims.push({ t0: performance.now(), dur, fn, done }); }
+function stepAnimations(t) {
+  for (let k = anims.length - 1; k >= 0; k--) {
+    const A = anims[k], x = Math.min(1, (t - A.t0) / A.dur);
+    A.fn(x);
+    if (x >= 1) { anims.splice(k, 1); A.done && A.done(); }
+  }
+}
+function assemble(dur) {
+  PTS.forEach(p => {
+    const u = Math.random() * 2 - 1, th = Math.random() * 2 * Math.PI, r = 3 + Math.random() * 2, s = Math.sqrt(1 - u * u);
+    p.start = [r * s * Math.cos(th), r * u, r * s * Math.sin(th)]; p.delay = Math.random() * 0.35; p.cur = p.start.slice();
+  });
+  animate(dur, x => PTS.forEach(p => {
+    const k = ease(Math.max(0, Math.min(1, (x - p.delay) / (1 - p.delay))));
+    p.cur = p.start.map((v, a) => v + (p.w[a] - v) * k);
+  }));
+}
+function finishAnimations() { anims = []; PTS.forEach(p => { p.cur = p.w.slice(); p.alpha = visible(p) ? 1 : 0; }); state.mix = 1; }
+
+// ---------- legend (clusters only) ----------
+const legend = document.getElementById("legend");
+function swatch(color, shape) {
+  const c = document.createElement("canvas"); c.width = c.height = 32;
+  c.getContext("2d").drawImage(sprite(color, shape), -16, -16, 64, 64); return c;
+}
+function renderLegend() {
+  legend.innerHTML = "";
+  for (const c of DATA.clusters) {
+    const row = document.createElement("div");
+    row.className = "row" + (state.focus !== null && state.focus !== c.id ? " off" : "");
+    row.append(swatch(CL_COLOR[c.id], CL_SHAPE[c.id]));
+    row.insertAdjacentHTML("beforeend", `<span>Cluster ${c.id}</span>`);
+    row.onclick = () => { stopTour(); state.focus = state.focus === c.id ? null : c.id; renderLegend(); };
+    legend.append(row);
+  }
+}
+
+// ---------- controls ----------
+const tRotate = document.getElementById("tRotate");
+tRotate.onclick = () => { state.rotate = !state.rotate; tRotate.classList.toggle("on", state.rotate); };
+
+// ---------- picking, drag, zoom ----------
+const tip = document.getElementById("tip");
+function pick(x, y) {
+  let best = null, bd = 14;
+  for (let k = projected.length - 1; k >= 0; k--) {           // front-most first
+    const q = projected[k], p = q.p;
+    if (!visible(p) || (state.focus !== null && cl(p) !== state.focus)) continue;
+    const d = Math.hypot(q.sx - x, q.sy - y);
+    if (d < bd) { bd = d; best = p.i; }
+  }
+  return best;
+}
+cv.addEventListener("pointerdown", e => { dragging = true; moved = false; last = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); cv.classList.add("drag"); });
+cv.addEventListener("pointermove", e => {
+  const r = cv.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  if (dragging) {
+    const dx = e.clientX - last[0], dy = e.clientY - last[1];
+    if (Math.abs(dx) + Math.abs(dy) > 2) { moved = true; stopTour(); }
+    state.yaw += dx * 0.008; state.pitch = Math.max(-1.3, Math.min(1.3, state.pitch + dy * 0.008)); last = [e.clientX, e.clientY];
+    tip.style.display = "none"; return;
+  }
+  const h = state.tour ? null : pick(x, y); state.hover = h;
+  if (h === null) { tip.style.display = "none"; cv.style.cursor = "grab"; return; }
+  cv.style.cursor = "pointer";
+  tip.textContent = clusterName(PTS[h]);
+  tip.style.display = "block"; tip.style.left = Math.min(x + 14, W - tip.offsetWidth - 6) + "px"; tip.style.top = (y + 14) + "px";
+});
+cv.addEventListener("pointerup", e => {
+  dragging = false; cv.classList.remove("drag");
+  if (moved) return;
+  const r = cv.getBoundingClientRect();
+  if (state.tour) { stopTour(); return; }
+  const h = pick(e.clientX - r.left, e.clientY - r.top);
+  if (h !== null) select(h);
+});
+cv.addEventListener("pointerleave", () => { state.hover = null; tip.style.display = "none"; });
+cv.addEventListener("wheel", e => { e.preventDefault(); stopTour(); state.zoom = Math.max(0.5, Math.min(3.5, state.zoom * Math.exp(-e.deltaY * 0.0012))); }, { passive: false });
+
+// ---------- selection panel ----------
+const video = document.getElementById("video"), videoEmpty = document.getElementById("videoEmpty");
+let shown = null;                                                // stroke in the side panel
+function select(i, mark = true) {                                // mark = also ring it in the 3D view
+  shown = i; if (mark) state.sel = i;
+  const p = PTS[i];
+  video.src = p.v; video.play().catch(() => {}); videoEmpty.hidden = true;
+  const title = document.getElementById("selTitle");
+  title.hidden = false;
+  title.innerHTML = `<span class="dot" style="background:${colorOf(p)}"></span>${clusterName(p)}`;
+  document.getElementById("selFeats").innerHTML = DATA.features.map((f, j) => {
+    const v = p.f[j], st = featStats[j];
+    const pos = v === null ? null : Math.max(0, Math.min(100, 100 * (v - st.lo) / (st.hi - st.lo)));
+    return `<div class="feat"><span class="lab">${f.label}</span><span class="val">${v === null ? "n/a" : v.toFixed(2)}</span>
+      <span class="bar">${pos === null ? "" : `<i style="left:${pos}%"></i>`}</span></div>`;
+  }).join("");
+  const nn = document.getElementById("nnList"); document.getElementById("nnCard").hidden = false; nn.innerHTML = "";
+  p.nn.forEach(j => {
+    const q = PTS[j], b = document.createElement("button");
+    b.innerHTML = `<span class="dot" style="background:${colorOf(q)}"></span>${clusterName(q)}`;
+    b.onclick = () => select(j);
+    nn.append(b);
+  });
+}
+
+// ---------- cluster cards: a label tied to each cluster's centroid in 3D, with a leader line (stay after the intro) ----------
+const stage = document.getElementById("stage");
+const CARDS = DATA.clusters.map(c => {
+  const m = PTS.filter(p => p.c === c.id), top = Object.entries(c.skills).sort((a, b) => b[1] - a[1])[0][0];
+  const el = document.createElement("div");
+  el.className = "ccard"; el.style.setProperty("--c", CL_COLOR[c.id]);
+  el.innerHTML = `<small>Cluster ${c.id}</small><b>${CARD_NAME[top] || top}</b>`;
+  stage.append(el);
+  return { el, color: CL_COLOR[c.id], shown: false, w: [0, 1, 2].map(a => m.reduce((s, p) => s + p.w[a], 0) / m.length) };
+});
+function placeCards() {
+  const o = project([0, 0, 0]);
+  for (const c of CARDS) {
+    if (!c.shown) continue;
+    const q = project(c.w), dx = q.sx - o.sx, dy = q.sy - o.sy, L = Math.hypot(dx, dy) || 1;
+    const bw = c.el.offsetWidth, bh = c.el.offsetHeight;
+    let x = q.sx + dx / L * 45 + (dx >= 0 ? 0 : -bw), y = q.sy + dy / L * 35 - bh / 2;    // pushed outward from the center
+    x = Math.max(8, Math.min(W - bw - 8, x)); y = Math.max(58, Math.min(H - bh - 8, y));
+    c.el.style.transform = `translate(${x}px, ${y}px)`;
+    const ax = Math.max(x, Math.min(x + bw, q.sx)), ay = Math.max(y, Math.min(y + bh, q.sy));   // nearest point on the card
+    ctx.globalAlpha = 0.8; ctx.strokeStyle = c.color; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(q.sx, q.sy); ctx.lineTo(ax, ay); ctx.stroke();
+    ctx.beginPath(); ctx.arc(q.sx, q.sy, 3, 0, 2 * Math.PI); ctx.fillStyle = c.color; ctx.fill(); ctx.globalAlpha = 1;
+  }
+}
+function showCards(on) { CARDS.forEach(c => { c.shown = on; c.el.classList.toggle("show", on); }); }
+
+// ---------- intro: scattered strokes in player colors -> assembled -> three cluster colors + cluster cards ----------
+const caption = document.getElementById("caption");
+let tourId = 0;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+function say(text) { caption.textContent = text; caption.classList.add("show"); }
+function stopTour() {
+  if (!state.tour) return;
+  state.tour = false; tourId++; caption.classList.remove("show"); legend.classList.remove("hide");
+  showCards(true); finishAnimations(); state.sel = shown;
+}
+async function tour() {
+  const id = ++tourId, alive = () => state.tour && id === tourId;
+  state.tour = true; state.sel = null; state.focus = null; state.mix = 0; showCards(false);
+  legend.classList.add("hide"); renderLegend();
+  anims = []; PTS.forEach(p => { p.alpha = visible(p) ? 1 : 0; });
+  assemble(2800);
+  await wait(3600); if (!alive()) return;
+  say("Clustered by how the stroke was played");
+  animate(1800, x => { state.mix = easeInOut(x); });
+  legend.classList.remove("hide");
+  await wait(2000); if (!alive()) return;
+  caption.classList.remove("show");
+  for (const c of CARDS) { c.shown = true; c.el.classList.add("show"); await wait(700); if (!alive()) return; }
+  await wait(1500); if (!alive()) return;
+  state.tour = false; state.sel = shown;
+}
+document.getElementById("tTour").onclick = () => { stopTour(); tour(); };
+
+renderLegend();
+const big = DATA.clusters.reduce((a, b) => (b.n > a.n ? b : a));   // on open: play the stroke nearest the largest cluster's center
+select(big.rep, false);
+requestAnimationFrame(t => { lastT = t; requestAnimationFrame(frame); });
+tour();
+
+// ---------- ball timelines (make_balltl.py): one lane per method, a mark for every frame where its ball was kept,
+// and a playhead synced to the video above; click or drag a lane to seek ----------
+const BTL = window.BALLTL || {};
+document.querySelectorAll("canvas.btl").forEach(cv => {
+  const T = BTL[cv.dataset.k], v = cv.previousElementSibling;
+  if (!T) { cv.remove(); return; }
+  const LH = 11, GAP = 6, LAB = 86, CNT = 4, H = T.lanes.length * (LH + GAP) - GAP;
+  const g = cv.getContext("2d"); let W = 0;
+  const x0 = () => LAB, xw = () => W - LAB - CNT;
+  function draw() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = cv.clientWidth; cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + "px";
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    g.font = "12px system-ui, sans-serif"; g.textBaseline = "middle";
+    T.lanes.forEach((l, j) => {
+      const y = j * (LH + GAP);
+      g.fillStyle = "rgba(255,255,255,0.06)"; g.fillRect(x0(), y, xw(), LH);
+      g.fillStyle = l.color;
+      l.runs.forEach(([a, b]) => g.fillRect(x0() + a / T.n * xw(), y, Math.max(1, (b - a) / T.n * xw()), LH));
+      g.fillStyle = "#c9d2ea"; g.textAlign = "left"; g.fillText(l.name, 0, y + LH / 2);
+    });
+    const f = Math.min(T.n, (v.currentTime || 0) * T.fps), x = x0() + f / T.n * xw();
+    g.fillStyle = "#ffffff"; g.fillRect(x - 1, 0, 2, H);
+  }
+  let raf = 0;
+  const loop = () => { draw(); raf = v.paused ? 0 : requestAnimationFrame(loop); };
+  v.addEventListener("play", () => { if (!raf) loop(); });
+  ["seeked", "pause", "loadedmetadata"].forEach(e => v.addEventListener(e, draw));
+  new ResizeObserver(draw).observe(cv);
+  const seek = e => { const r = cv.getBoundingClientRect(), u = (e.clientX - r.left - LAB) / (r.width - LAB - CNT);
+    if (u >= 0 && u <= 1) v.currentTime = u * T.n / T.fps; };
+  let drag = false;
+  cv.addEventListener("pointerdown", e => { drag = true; cv.setPointerCapture(e.pointerId); seek(e); });
+  cv.addEventListener("pointermove", e => drag && seek(e));
+  cv.addEventListener("pointerup", () => drag = false);
+});
+
+// ---------- strike prediction: the lowest-ADE test strokes (select_pred_top.py: F 4, G 4, unseen H 4, I 4, 07_tennis cam08 12, cam19 12),
+// all shown at once, 4 per row, in pred07.js order per set; clips on screen autoplay (muted, looping) ----------
+const PHIDE = new Set(["F_06", "F_09", "G_10", "G_13", "H_04", "I_23", "t009_cam08_cam15_01", "t009_cam08_cam15_04",
+  "F_03", "G_12", "t010_cam19_cam05_09", "t011_cam19_cam05_14"]
+  .map(n => `pred07/${n}.mp4`));                                     // clips left off the page (by hand, 2026-11-21)
+const ALLP = (window.PRED07 || []).filter(x => !PHIDE.has(x.v));
+document.querySelectorAll(".pgrid").forEach(g => {
+  g.dataset.sets.split(",").forEach(set => ALLP.filter(x => x.set === set).forEach(x => {
+    const c = document.createElement("div"); c.className = "vcard";
+    const v = document.createElement("video");
+    Object.assign(v, { src: x.v, controls: false, muted: true, loop: true, autoplay: true, playsInline: true, preload: "metadata" });   // no progress bar
+    v.classList.add("pauto");
+    c.appendChild(v); g.appendChild(c);
+  }));
+});
+// autoplay only the clips on screen (40 videos decoding at once would stall the page)
+const pio = new IntersectionObserver(es => es.forEach(e => e.isIntersecting ? e.target.play().catch(() => {}) : e.target.pause()), { threshold: 0.25 });
+document.querySelectorAll("video.pauto").forEach(v => pio.observe(v));
+</script>
+</body>
+</html>
