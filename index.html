@@ -114,7 +114,7 @@
   .vcard { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 12px; }
   .vcard video { width: 100%; display: block; border-radius: 10px; background: #000; aspect-ratio: 1280 / 726; object-fit: contain; }   /* ball + prediction videos: one size */
   canvas.btl { display: block; width: 100%; margin-top: 10px; cursor: pointer; }
-  .pgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0 0 12px; }
+  .pgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0 0 12px; }
   /* cap the page body so wide monitors show the same layout as a laptop (content centred, text and grids share one width) */
 
   .ovfig { background: #fff; border-radius: 16px; padding: 18px 20px; margin: 4px 0 14px; border: 1px solid var(--line); }
@@ -123,7 +123,7 @@
   .pnote { text-align: justify; hyphens: auto; color: #fff; max-width: none; margin: 0 0 14px; font-size: 18px; line-height: 1.7; }
   .pnote b.rh { color: var(--muted); }
   .pgrid .vcard { padding: 6px; border-radius: 12px; }
-  .pgrid .vcard video { border-radius: 8px; }
+  .pgrid .vcard video { border-radius: 8px; aspect-ratio: 1548 / 640; }
   .prow { color: var(--muted); font-size: 18px; text-transform: uppercase; letter-spacing: 0.8px; margin: 16px 2px 8px; }
   .player { max-width: 1100px; }
   #pv { width: 100%; aspect-ratio: 1032 / 648; object-fit: contain; }   /* every prediction clip is 1032 x 648 */
@@ -133,7 +133,7 @@
   .tabs button { background: none; border: 0; color: var(--muted); font: inherit; font-size: 18px; padding: 6px 16px; border-radius: 7px; cursor: pointer; }
   .tabs button.on { background: rgba(125, 211, 252, 0.16); color: var(--text); }
   .tabs button:hover { color: var(--text); }
-  @media (max-width: 980px) { .vgrid { grid-template-columns: 1fr; } .pgrid { grid-template-columns: 1fr 1fr; } section.more { padding: 8px 16px 28px; } }
+  @media (max-width: 980px) { .vgrid { grid-template-columns: 1fr; } .pgrid { grid-template-columns: 1fr; } section.more { padding: 8px 16px 28px; } }
   @media (max-width: 980px) {
     main { grid-template-columns: 1fr; height: auto; padding: 8px 16px 24px; }
     .stage { height: 70vh; min-height: 420px; }
@@ -338,7 +338,7 @@ and standard deviation over three seeds; lower is better.</p>
   </table>
   </div>
   <p class="pnote">Blue is our forecast; grey is the ground truth.</p>
-  <div class="keys"><span><i style="background:#5b6478"></i>ground truth</span><span><i style="background:#2f6db5"></i>prediction</span></div>
+  <div class="keys"><span><i style="background:#e2ded6"></i>ground truth</span><span><i style="background:#2680ff"></i>prediction</span></div>
   <div class="prow">CalTennis</div>
   <div class="pgrid" data-sets="F,G,H,I"></div>
   <div class="prow">EgoHumans</div>
@@ -620,7 +620,9 @@ let shown = null;                                                // stroke in th
 function select(i, mark = true) {                                // mark = also ring it in the 3D view
   shown = i; if (mark) state.sel = i;
   const p = PTS[i];
-  video.src = p.v; video.play().catch(() => {}); videoEmpty.hidden = true;
+  const clip = p.v !== "clips/C/t028036.mp4";                       // that clip followed another person: left out
+  if (clip) { video.src = p.v; video.play().catch(() => {}); } else { video.removeAttribute("src"); video.load(); }
+  video.style.visibility = clip ? "" : "hidden"; videoEmpty.hidden = clip;
   const title = document.getElementById("selTitle");
   title.hidden = false;
   title.innerHTML = `<span class="dot" style="background:${colorOf(p)}"></span>${clusterName(p)}`;
@@ -738,10 +740,12 @@ document.querySelectorAll("canvas.btl").forEach(cv => {
 });
 
 // ---------- strike prediction: the lowest-ADE test strokes (select_pred_top.py: F 4, G 4, unseen H 4, I 4, 07_tennis cam08 12, cam19 12),
-// all shown at once, 4 per row, in pred07.js order per set; clips on screen autoplay (muted, looping) ----------
+// all shown at once, 3 per row, in pred07.js order per set; clips on screen autoplay (muted, looping) ----------
 const PHIDE = new Set(["F_06", "F_09", "G_10", "G_13", "H_04", "I_23", "t009_cam08_cam15_01", "t009_cam08_cam15_04",
-  "F_03", "G_12", "t010_cam19_cam05_09", "t011_cam19_cam05_14"]
-  .map(n => `pred07/${n}.mp4`));                                     // clips left off the page (by hand, 2026-11-21)
+  "F_03", "G_12", "t010_cam19_cam05_09", "t011_cam19_cam05_14",
+  "G_09", "I_13", "t010_cam08_cam15_14", "t010_cam08_cam15_17", "t012_cam08_cam15_05",
+  "t010_cam19_cam05_07", "t011_cam19_cam05_07", "t012_cam19_cam05_01", "t013_cam19_cam05_03", "t009_cam08_cam15_10"]
+  .map(n => `pred07/${n}.mp4`));                                     // clips left off the page (by hand, 2026-11-21, 2026-12-22)
 const ALLP = (window.PRED07 || []).filter(x => !PHIDE.has(x.v));
 document.querySelectorAll(".pgrid").forEach(g => {
   g.dataset.sets.split(",").forEach(set => ALLP.filter(x => x.set === set).forEach(x => {
